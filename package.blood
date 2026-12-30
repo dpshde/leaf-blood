@@ -1,6 +1,6 @@
 Package {
     name: "interleaf"
-    version: "0.20.0"
+    version: "0.20.1"
     caps: []
     test_caps: []
 }
