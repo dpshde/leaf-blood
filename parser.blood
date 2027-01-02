@@ -3370,7 +3370,7 @@ fn out_escaped_leaf_quoted(mut dst: [u8], mut w: SlicePos, s: str) {
     }
 }
 
-fn out_meta_bracket(mut dst: [u8], mut w: SlicePos, meta: Meta) {
+fn out_meta_bracket(mut dst: [u8], mut w: SlicePos, meta: Meta, st: FmtState) {
     if !meta.invalid.is_empty() {
         let parts: Vec<str> = Vec.new()
         if meta.rel is .Some(r) { parts.push("rel ${r}") }
@@ -3392,7 +3392,10 @@ fn out_meta_bracket(mut dst: [u8], mut w: SlicePos, meta: Meta) {
         }
         if meta.by is .Some(b) {
             let fb = format_actor_str(b)
-            parts.push("by ${fb}")
+            let skip_by = st.has_header_by && !w.overflow && bytes_eq_str(dst[st.header_by_s..st.header_by_e], fb)
+            if !skip_by {
+                parts.push("by ${fb}")
+            }
         }
         if meta.via is .Some(v) {
             let fv = format_actor_str(v)
@@ -3441,9 +3444,12 @@ fn out_meta_bracket(mut dst: [u8], mut w: SlicePos, meta: Meta) {
         out_byte(mut dst, mut w, 34u8)
     }
     if meta.by is .Some(b) {
-        out_str(mut dst, mut w, if any { ", by " } else { any = true; " [by " })
-        let bb: [u8] = b
-        out_format_actor_bytes(mut dst, mut w, bb)
+        let fb = format_actor_str(b)
+        let skip_by = st.has_header_by && !w.overflow && bytes_eq_str(dst[st.header_by_s..st.header_by_e], fb)
+        if !skip_by {
+            out_str(mut dst, mut w, if any { ", by " } else { any = true; " [by " })
+            out_str(mut dst, mut w, fb)
+        }
     }
     if meta.via is .Some(v) {
         out_str(mut dst, mut w, if any { ", via " } else { any = true; " [via " })
@@ -3491,6 +3497,9 @@ struct FmtState {
     in_ref: bool,
     in_rule: bool,
     in_chain: bool,
+    has_header_by: bool,
+    header_by_s: u64,
+    header_by_e: u64,
 }
 
 @inline
@@ -3658,7 +3667,14 @@ fn format_code_line_bytes(
         if strip_kw_ci_idx(tb, "by") is .Some(rs) {
             st.in_ref = false
             out_str(mut dst, mut w, "by ")
+            let hbs = w.pos
             out_format_actor_bytes(mut dst, mut w, tb[rs..tn])
+            let hbe = w.pos
+            if !w.overflow && hbe > hbs {
+                st.has_header_by = true
+                st.header_by_s = hbs
+                st.header_by_e = hbe
+            }
             out_comment_tail(mut dst, mut w, src, has_ic, ic_s, ic_e)
             fmt_finish_content(mut dst, mut w, mut st)
             return
@@ -3680,7 +3696,7 @@ fn format_code_line_bytes(
                 fmt_blank_if_content(mut dst, mut w, mut st)
                 out_str(mut dst, mut w, "chain ")
                 out_bytes(mut dst, mut w, rest[bi.body_start..bi.body_end])
-                if bi.has_meta { out_meta_bracket(mut dst, mut w, meta) }
+                if bi.has_meta { out_meta_bracket(mut dst, mut w, meta, st) }
                 out_comment_tail(mut dst, mut w, src, has_ic, ic_s, ic_e)
                 fmt_finish_content(mut dst, mut w, mut st)
                 st.in_ref = false
@@ -3696,7 +3712,7 @@ fn format_code_line_bytes(
                 fmt_blank_if_content(mut dst, mut w, mut st)
                 out_str(mut dst, mut w, "rule ")
                 out_bytes(mut dst, mut w, rest[bi.body_start..bi.body_end])
-                if bi.has_meta { out_meta_bracket(mut dst, mut w, meta) }
+                if bi.has_meta { out_meta_bracket(mut dst, mut w, meta, st) }
                 out_comment_tail(mut dst, mut w, src, has_ic, ic_s, ic_e)
                 fmt_finish_content(mut dst, mut w, mut st)
                 st.in_ref = false
@@ -3759,7 +3775,7 @@ fn format_code_line_bytes(
                 out_bytes(mut dst, mut w, body)
             }
         }
-        if bi.has_meta { out_meta_bracket(mut dst, mut w, meta) }
+        if bi.has_meta { out_meta_bracket(mut dst, mut w, meta, st) }
         out_comment_tail(mut dst, mut w, src, has_ic, ic_s, ic_e)
         fmt_finish_content(mut dst, mut w, mut st)
         return
@@ -3784,7 +3800,7 @@ fn format_code_line_bytes(
                 out_str(mut dst, mut w, "  mark ")
                 out_bytes(mut dst, mut w, body[rs..bn])
             }
-            if bi.has_meta { out_meta_bracket(mut dst, mut w, meta) }
+            if bi.has_meta { out_meta_bracket(mut dst, mut w, meta, st) }
             out_comment_tail(mut dst, mut w, src, has_ic, ic_s, ic_e)
             fmt_finish_content(mut dst, mut w, mut st)
             return
@@ -3801,7 +3817,7 @@ fn format_code_line_bytes(
                 out_str(mut dst, mut w, "  mark ")
                 out_bytes(mut dst, mut w, body[as_s..as_e])
             }
-            if bi.has_meta { out_meta_bracket(mut dst, mut w, meta) }
+            if bi.has_meta { out_meta_bracket(mut dst, mut w, meta, st) }
             out_comment_tail(mut dst, mut w, src, has_ic, ic_s, ic_e)
             fmt_finish_content(mut dst, mut w, mut st)
             return
@@ -3838,7 +3854,7 @@ fn format_code_line_bytes(
                 }
             }
         }
-        if bi.has_meta { out_meta_bracket(mut dst, mut w, meta) }
+        if bi.has_meta { out_meta_bracket(mut dst, mut w, meta, st) }
         out_comment_tail(mut dst, mut w, src, has_ic, ic_s, ic_e)
         fmt_finish_content(mut dst, mut w, mut st)
         return
@@ -3852,7 +3868,7 @@ fn format_code_line_bytes(
         } else {
             out_xref_targets_formatted(mut dst, mut w, false, rest_b)
         }
-        if bi.has_meta { out_meta_bracket(mut dst, mut w, meta) }
+        if bi.has_meta { out_meta_bracket(mut dst, mut w, meta, st) }
         out_comment_tail(mut dst, mut w, src, has_ic, ic_s, ic_e)
         fmt_finish_content(mut dst, mut w, mut st)
         return
@@ -3873,7 +3889,7 @@ fn format_code_line_bytes(
                 out_bytes(mut dst, mut w, body[ts..te])
             }
         }
-        if bi.has_meta { out_meta_bracket(mut dst, mut w, meta) }
+        if bi.has_meta { out_meta_bracket(mut dst, mut w, meta, st) }
         out_comment_tail(mut dst, mut w, src, has_ic, ic_s, ic_e)
         fmt_finish_content(mut dst, mut w, mut st)
         st.in_note = true
@@ -3899,7 +3915,7 @@ fn format_code_line_bytes(
             out_str(mut dst, mut w, "  read ")
             out_bytes(mut dst, mut w, rest)
         }
-        if bi.has_meta { out_meta_bracket(mut dst, mut w, meta) }
+        if bi.has_meta { out_meta_bracket(mut dst, mut w, meta, st) }
         out_comment_tail(mut dst, mut w, src, has_ic, ic_s, ic_e)
         fmt_finish_content(mut dst, mut w, mut st)
         return
@@ -3915,7 +3931,7 @@ fn format_code_line_bytes(
                 let saved = w.pos
                 out_str(mut dst, mut w, "  note:")
                 if out_sorted_tags_bytes(mut dst, mut w, " ", rest_b[ln.tag_tail_start..ln.tag_tail_end]) >= 0 {
-                    if bi.has_meta { out_meta_bracket(mut dst, mut w, meta) }
+                    if bi.has_meta { out_meta_bracket(mut dst, mut w, meta, st) }
                     out_comment_tail(mut dst, mut w, src, has_ic, ic_s, ic_e)
                     fmt_finish_content(mut dst, mut w, mut st)
                     let lp: u64 = 0
@@ -3953,7 +3969,7 @@ fn format_code_line_bytes(
         } else {
             out_bytes(mut dst, mut w, rest_b)
         }
-        if bi.has_meta { out_meta_bracket(mut dst, mut w, meta) }
+        if bi.has_meta { out_meta_bracket(mut dst, mut w, meta, st) }
         out_comment_tail(mut dst, mut w, src, has_ic, ic_s, ic_e)
         fmt_finish_content(mut dst, mut w, mut st)
         return
@@ -3967,7 +3983,7 @@ fn format_code_line_bytes(
         if strip_leading_arrow_bytes(rest_b) is .Some(am) {
             if am.rest_start < am.rest_end {
                 out_xref_targets_formatted(mut dst, mut w, am.bidir, rest_b[am.rest_start..am.rest_end])
-                if bi.has_meta { out_meta_bracket(mut dst, mut w, meta) }
+                if bi.has_meta { out_meta_bracket(mut dst, mut w, meta, st) }
                 out_comment_tail(mut dst, mut w, src, has_ic, ic_s, ic_e)
                 fmt_finish_content(mut dst, mut w, mut st)
                 return
@@ -3977,7 +3993,7 @@ fn format_code_line_bytes(
     if strip_leading_arrow_bytes(body) is .Some(am) {
         if am.rest_start < am.rest_end {
             out_xref_targets_formatted(mut dst, mut w, am.bidir, body[am.rest_start..am.rest_end])
-            if bi.has_meta { out_meta_bracket(mut dst, mut w, meta) }
+            if bi.has_meta { out_meta_bracket(mut dst, mut w, meta, st) }
             out_comment_tail(mut dst, mut w, src, has_ic, ic_s, ic_e)
             fmt_finish_content(mut dst, mut w, mut st)
             return
@@ -4001,7 +4017,7 @@ fn format_code_line_bytes(
     } else {
         out_bytes(mut dst, mut w, body)
     }
-    if bi.has_meta { out_meta_bracket(mut dst, mut w, meta) }
+    if bi.has_meta { out_meta_bracket(mut dst, mut w, meta, st) }
     out_comment_tail(mut dst, mut w, src, has_ic, ic_s, ic_e)
     fmt_finish_content(mut dst, mut w, mut st)
 }
@@ -4029,6 +4045,9 @@ pub fn format_document_slice(src: [u8], mut dst: [u8]) -> i64 {
         in_ref: false,
         in_rule: false,
         in_chain: false,
+        has_header_by: false,
+        header_by_s: 0,
+        header_by_e: 0,
     }
     let draft_fence: Option<FmtDraftState> = .None
 
